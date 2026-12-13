@@ -1,0 +1,64 @@
+-- RetailPulse v2 Power BI DAX Query View Script
+-- Paste into Power BI Desktop -> DAX Query View, click "Run" to test,
+-- then click "Update model with changes" to add all measures to your model.
+
+DEFINE
+    MEASURE 'transactions'[Total Revenue] =
+        SUM('transactions'[revenue])
+
+    MEASURE 'transactions'[Total Units Sold] =
+        SUM('transactions'[quantity])
+
+    MEASURE 'transactions'[Total Orders] =
+        DISTINCTCOUNT('transactions'[invoice_no])
+
+    MEASURE 'transactions'[Average Order Value] =
+        DIVIDE([Total Revenue], [Total Orders])
+
+    MEASURE 'reorder_plan'[Inventory Value (GBP)] =
+        SUM('reorder_plan'[inventory_value_gbp])
+
+    MEASURE 'reorder_plan'[Recommended Order Value (GBP)] =
+        SUM('reorder_plan'[recommended_order_cost_gbp])
+
+    MEASURE 'reorder_plan'[SKUs Requiring Reorder] =
+        CALCULATE(
+            COUNTROWS('reorder_plan'),
+            'reorder_plan'[status_flag] IN {"AT_RISK", "REORDER_NOW"}
+        )
+
+    MEASURE 'reorder_plan'[At Risk SKUs] =
+        CALCULATE(
+            COUNTROWS('reorder_plan'),
+            'reorder_plan'[status_flag] = "AT_RISK"
+        )
+
+    MEASURE 'reorder_plan'[Average Days of Cover] =
+        AVERAGE('reorder_plan'[days_of_cover])
+
+    MEASURE 'sku_demand_forecast'[Forecast 30d Units (p50)] =
+        CALCULATE(
+            SUM('sku_demand_forecast'[p50]),
+            'sku_demand_forecast'[horizon] = 30
+        )
+
+    MEASURE 'sku_demand_forecast'[Forecast 30d Units (p90)] =
+        CALCULATE(
+            SUM('sku_demand_forecast'[p90]),
+            'sku_demand_forecast'[horizon] = 30
+        )
+
+EVALUATE
+ROW(
+    "Total Revenue", [Total Revenue],
+    "Total Units Sold", [Total Units Sold],
+    "Total Orders", [Total Orders],
+    "Average Order Value", [Average Order Value],
+    "Inventory Value (GBP)", [Inventory Value (GBP)],
+    "Recommended Order Value (GBP)", [Recommended Order Value (GBP)],
+    "SKUs Requiring Reorder", [SKUs Requiring Reorder],
+    "At Risk SKUs", [At Risk SKUs],
+    "Average Days of Cover", [Average Days of Cover],
+    "Forecast 30d Units (p50)", [Forecast 30d Units (p50)],
+    "Forecast 30d Units (p90)", [Forecast 30d Units (p90)]
+)

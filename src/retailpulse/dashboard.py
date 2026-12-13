@@ -82,7 +82,7 @@ def main():
                     <span>Retail<span class="brand-accent">Pulse</span></span></div>
                     <div class="brand-description">Clarity in every transaction.</div>
                     <div class="sidebar-label">WORKSPACE</div>''', unsafe_allow_html=True)
-        view = st.radio("Workspace", ["Overview", "Products", "Customers", "Forecast"], label_visibility="collapsed")
+        view = st.radio("Workspace", ["Overview", "Products", "Customers", "Forecast", "Inventory"], label_visibility="collapsed")
         st.markdown('<div class="sidebar-label filter-label">FILTER YOUR VIEW</div>', unsafe_allow_html=True)
         dates = st.date_input("Invoice date range", value=(minimum, maximum), min_value=minimum,
                               max_value=maximum, format="DD/MM/YYYY")
@@ -98,11 +98,13 @@ def main():
     header, status = st.columns([3, 1], vertical_alignment="center")
     with header:
         st.title({"Overview": "Sales overview", "Products": "Product performance",
-                  "Customers": "Customer intelligence", "Forecast": "Revenue forecast"}[view])
+                  "Customers": "Customer intelligence", "Forecast": "Demand & revenue forecast",
+                  "Inventory": "Inventory & replenishment"}[view])
         st.caption({"Overview": "Revenue, orders and customer activity at a glance.",
                     "Products": "Discover what sells, and where the value comes from.",
                     "Customers": "Understand the people behind the purchases.",
-                    "Forecast": "Look ahead, with the evidence in view."}[view])
+                    "Forecast": "Look ahead, with the evidence in view.",
+                    "Inventory": "Safety stock, reorder points, and policy cost simulation (synthetic inventory)."}[view])
     with status:
         label = "Synthetic demo" if demo else source
         st.markdown(f'<div class="source-badge"><span class="status-dot"></span>{escape(label)}</div>', unsafe_allow_html=True)
@@ -232,7 +234,7 @@ def main():
                 "customer_id": "Customer ID", "revenue": st.column_config.NumberColumn(f"Revenue ({currency})", format="%.2f"),
                 "orders": "Orders", "last_purchase": st.column_config.DatetimeColumn("Last purchase", format="DD MMM YYYY")})
 
-    else:
+    elif view == "Forecast":
         st.caption("Forecasts use the full dataset, independent of sidebar filters. Point estimates are not guaranteed future sales.")
         forecast_path, metrics_path = DATA / "forecast.csv", DATA / "forecast_metrics.json"
         if forecast_path.exists() and metrics_path.exists():
@@ -269,6 +271,52 @@ def main():
                 st.warning(f"Forecast artifacts cannot be displayed: {exc}")
         else:
             st.info("No validated forecast artifacts found. Run the full pipeline to generate them.")
+
+        sku_fc_path, sku_metrics_path = DATA / "sku_demand_forecast.csv", DATA / "sku_forecast_metrics.json"
+        if sku_fc_path.exists() and sku_metrics_path.exists():
+            sku_fc = pd.read_csv(sku_fc_path, parse_dates=["date"])
+            sku_m = json.loads(sku_metrics_path.read_text(encoding="utf-8"))
+            with st.container(border=True, key="panel-sku-forecast"):
+                section_label("SKU-level demand forecast (v2)", f"Selected model: {sku_m.get('selected_model', 'N/A')} · 7 / 30 / 90 day horizons with p10–p90 intervals")
+                c1, c2 = st.columns(2)
+                sel_sku = c1.selectbox("SKU", sorted(sku_fc["stock_code"].unique()))
+                sel_h = c2.selectbox("Horizon (days)", sorted(sku_fc["horizon"].unique()))
+                sub_fc = sku_fc[(sku_fc["stock_code"] == sel_sku) & (sku_fc["horizon"] == sel_h)]
+                band = alt.Chart(sub_fc).mark_area(opacity=0.22, color=TEAL).encode(
+                    x=alt.X("date:T", title=None), y="p10:Q", y2="p90:Q")
+                mid = alt.Chart(sub_fc).mark_line(strokeWidth=2.5, color=TEAL).encode(
+                    x=alt.X("date:T", title=None), y=alt.Y("p50:Q", title="Forecast units/day"),
+                    tooltip=["date:T", alt.Tooltip("p10:Q", format=".2f"), alt.Tooltip("p50:Q", format=".2f"), alt.Tooltip("p90:Q", format=".2f")])
+                st.altair_chart(chart_style((band + mid).properties(height=260)), width="stretch")
+                if "holdout" in sku_m:
+                    st.dataframe(pd.DataFrame(sku_m["holdout"]).T.rename_axis("Model").reset_index(), hide_index=True, width="stretch")
+
+    else:
+        st.caption("Inventory, supplier lead times, and unit costs are seeded synthetic data for decision-support demonstration.")
+        reorder_path, sim_path = DATA / "reorder_plan.csv", DATA / "simulation_report.json"
+        if reorder_path.exists():
+            reorder = pd.read_csv(reorder_path)
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Inventory value", f"{money}{reorder['inventory_value_gbp'].sum():,.2f}")
+            k2.metric("SKUs to reorder", int(reorder["status_flag"].isin(["AT_RISK", "REORDER_NOW"]).sum()))
+            k3.metric("At-risk SKUs", int((reorder["status_flag"] == "AT_RISK").sum()))
+            k4.metric("Recommended order cost", f"{money}{reorder['recommended_order_cost_gbp'].sum():,.2f}")
+
+            with st.container(border=True, key="panel-reorder"):
+                section_label("Replenishment recommendations", "Safety stock, reorder point, EOQ, and explainable status flags")
+                st.dataframe(reorder, hide_index=True, width="stretch")
+                st.download_button("Download reorder plan CSV", reorder.to_csv(index=False), "retailpulse_reorder_plan.csv", "text/csv", icon=":material/download:")
+            if sim_path.exists():
+                sim = json.loads(sim_path.read_text(encoding="utf-8"))
+                with st.container(border=True, key="panel-simulation"):
+                    section_label("Monte Carlo policy simulation (90 days)", f"{sim['n_paths']} paths across {sim['skus_simulated']} SKUs · synthetic cost assumptions")
+                    s1, s2, s3 = st.columns(3)
+                    s1.metric("Recommended policy cost", f"{money}{sim['recommended_policy']['mean_cost_gbp']:,.2f}",
+                              delta=f"{sim['expected_savings_pct']:+.1f}% vs naive")
+                    s2.metric("Recommended fill rate", f"{sim['recommended_policy']['mean_fill_rate']*100:.1f}%")
+                    s3.metric("Naive baseline fill rate", f"{sim['naive_baseline_policy']['mean_fill_rate']*100:.1f}%")
+        else:
+            st.info("No inventory artifacts found. Run the v2 pipeline to generate them.")
 
     with st.expander("Explore transaction details"):
         st.dataframe(visible, hide_index=True, width="stretch")

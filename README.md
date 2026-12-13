@@ -1,5 +1,8 @@
 # RetailPulse
 
+> **Headline:** *ETS improved on TSB by only 1.05%, so I kept the simpler baseline.*  
+> Read the full real-data UCI Online Retail II forecasting case study (`1,067,371` raw → `1,003,214` cleaned rows, 13 non-overlapping 4-week windows, duplicate sensitivity) in [docs/case-study-forecasting.md](docs/case-study-forecasting.md). *(Inventory simulation is marked not yet validated.)*
+
 **Retail sales analytics with a reproducible Python pipeline, PostgreSQL warehouse, Streamlit dashboard, and honestly validated forecasting.**
 
 RetailPulse turns transaction lines into answers about sales, products, customer activity, and short-term revenue. The default demo uses seeded synthetic data so the project runs without a dataset account or database. PostgreSQL is optional for the dashboard and required for the SQL warehouse demonstration.
