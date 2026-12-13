@@ -11,7 +11,12 @@ import zipfile
 import numpy as np
 import pandas as pd
 
+from retailpulse.demand import classify_skus, sku_daily_units
 from retailpulse.forecast import forecast
+from retailpulse.forecast_v2 import forecast_skus
+from retailpulse.inventory import compute_reorder_plan
+from retailpulse.inventory_synth import build_inventory_snapshot
+from retailpulse.simulate import simulate_policies
 
 UCI_URL = "https://archive.ics.uci.edu/static/public/352/online+retail.zip"
 COLUMNS = ["invoice_no", "stock_code", "description", "quantity", "invoice_date", "unit_price",
@@ -117,21 +122,44 @@ def download_uci(path):
     return path
 
 
-def run(output, input_path=None, seed=42, horizon=14):
+def run(output, input_path=None, seed=42, horizon=14, top_n_skus=20, sim_paths=200):
     raw = read_input(input_path) if input_path else synthetic(seed)
     frame, report = clean(raw)
     future, metrics = forecast(frame, horizon)
+
+    # v2 SKU demand, multi-model forecasting, synthetic inventory, and policy simulation
+    daily = sku_daily_units(frame)
+    sku_classes = classify_skus(frame, daily)
+    sku_fc, sku_fc_metrics = forecast_skus(daily, horizons=(7, 30, 90), top_n_skus=top_n_skus, seed=seed)
+    suppliers, snapshot = build_inventory_snapshot(sku_classes, frame.invoice_date.max(), seed=seed)
+    reorder_plan = compute_reorder_plan(sku_classes, snapshot, suppliers, sku_fc)
+    sim_report = simulate_policies(reorder_plan, snapshot, suppliers, horizon_days=90, n_paths=sim_paths, seed=seed)
+
     output.mkdir(parents=True, exist_ok=True)
     frame.to_csv(output / "transactions.csv", index=False, date_format="%Y-%m-%d %H:%M:%S")
     future.to_csv(output / "forecast.csv", index=False, date_format="%Y-%m-%d")
+    sku_classes.to_csv(output / "sku_classification.csv", index=False)
+    sku_fc.to_csv(output / "sku_demand_forecast.csv", index=False, date_format="%Y-%m-%d")
+    sku_fc.to_parquet(output / "sku_demand_forecast.parquet", index=False)
+    suppliers.to_csv(output / "suppliers.csv", index=False)
+    snapshot.to_csv(output / "inventory_snapshot.csv", index=False)
+    snapshot.to_parquet(output / "inventory_snapshot.parquet", index=False)
+    reorder_plan.to_csv(output / "reorder_plan.csv", index=False)
+
     manifest = {"source": "external" if input_path else "synthetic", "currency": "GBP",
                 "seed": seed if not input_path else None,
+                "inventory_source": "synthetic (seeded)",
                 "input_sha256": hashlib.sha256(input_path.read_bytes()).hexdigest() if input_path else None,
                 "transactions_sha256": hashlib.sha256((output / "transactions.csv").read_bytes()).hexdigest(),
                 "date_start": str(frame.invoice_date.min()), "date_end": str(frame.invoice_date.max()),
                 "metric_scope": "positive merchandise sales; exclusions are not netted against revenue"}
-    for name, value in [("quality_report.json", report), ("forecast_metrics.json", metrics),
-                        ("manifest.json", manifest)]:
+    for name, value in [
+        ("quality_report.json", report),
+        ("forecast_metrics.json", metrics),
+        ("sku_forecast_metrics.json", sku_fc_metrics),
+        ("simulation_report.json", sim_report),
+        ("manifest.json", manifest),
+    ]:
         (output / name).write_text(json.dumps(value, indent=2, allow_nan=False)+"\n", encoding="utf-8")
     return report
 
