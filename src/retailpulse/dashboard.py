@@ -104,7 +104,7 @@ def main():
                     "Products": "Discover what sells, and where the value comes from.",
                     "Customers": "Understand the people behind the purchases.",
                     "Forecast": "Look ahead, with the evidence in view.",
-                    "Inventory": "Safety stock, reorder points, and policy cost simulation (synthetic inventory)."}[view])
+                    "Inventory": "Safety stock, reorder points, and an unvalidated cost simulation (synthetic inventory)."}[view])
     with status:
         label = "Synthetic demo" if demo else source
         st.markdown(f'<div class="source-badge"><span class="status-dot"></span>{escape(label)}</div>', unsafe_allow_html=True)
@@ -213,7 +213,7 @@ def main():
         with st.container(border=True, key="panel-product-table"):
             section_label("Product breakdown", "One row per product, using its latest observed description")
             product_table(ranking, currency)
-        st.caption("Cost and stock records are absent. Profit, inventory and replenishment recommendations are not calculated.")
+        st.caption("The sales data has no cost or stock records, so profit is not shown. The Inventory view uses synthetic stock and costs.")
 
     elif view == "Customers":
         left, right = st.columns([2, 1])
@@ -309,12 +309,13 @@ def main():
             if sim_path.exists():
                 sim = json.loads(sim_path.read_text(encoding="utf-8"))
                 with st.container(border=True, key="panel-simulation"):
-                    section_label("Monte Carlo policy simulation (90 days)", f"{sim['n_paths']} paths across {sim['skus_simulated']} SKUs · synthetic cost assumptions")
+                    section_label("Unvalidated simulation (90 days)", f"{sim['n_paths']} paths across {sim['skus_simulated']} SKUs · synthetic cost assumptions")
+                    st.warning("Unvalidated simulation: do not use these figures as evidence of savings. Stock, costs and "
+                               "lead times are made up, and daily demand variation is assumed to be 40% of the mean.")
                     s1, s2, s3 = st.columns(3)
-                    s1.metric("Recommended policy cost", f"{money}{sim['recommended_policy']['mean_cost_gbp']:,.2f}",
-                              delta=f"{sim['expected_savings_pct']:+.1f}% vs naive")
-                    s2.metric("Recommended fill rate", f"{sim['recommended_policy']['mean_fill_rate']*100:.1f}%")
-                    s3.metric("Naive baseline fill rate", f"{sim['naive_baseline_policy']['mean_fill_rate']*100:.1f}%")
+                    s1.metric("Simulated policy cost", f"{money}{sim['recommended_policy']['mean_cost_gbp']:,.2f}")
+                    s2.metric("Simulated fill rate", f"{sim['recommended_policy']['mean_fill_rate']*100:.1f}%")
+                    s3.metric("Simulated naive fill rate", f"{sim['naive_baseline_policy']['mean_fill_rate']*100:.1f}%")
         else:
             st.info("No inventory artifacts found. Run the v2 pipeline to generate them.")
 

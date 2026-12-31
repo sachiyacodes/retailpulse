@@ -2,7 +2,7 @@
 
 ## Input and cleaned transactions
 
-One row represents a retained purchase line, not an order or customer. Multiple lines can share an invoice. Canonical names are below; UCI names in parentheses are accepted during import.
+One row represents a retained purchase line, not an order or customer. Multiple lines can share an invoice. Canonical names are below; UCI names in parentheses are accepted during import, and so are the Online Retail II names `Invoice`, `Price` and `Customer ID`. Every sales sheet in a workbook is read; rows repeated across sheets are removed and counted in `quality_report.json`.
 
 | Field | Type / unit | Meaning and handling |
 |---|---|---|
@@ -42,6 +42,23 @@ Refunds and cancellations are not subtracted from revenue. This is not accountin
 `dim_product(stock_code, description)` holds each stock code once. Its description is the latest observed label, with a deterministic alphabetical tie-break. `dim_customer(customer_id)` contains known IDs only. `dim_date(date, year, month, day_of_week)` is continuous over the observed range; weekday 1 is Monday. `fact_sales` stores snapshot-local `line_id`, invoice/product/customer identifiers, sale date, source timestamp, country, quantity, decimal price and decimal revenue. Nullable customer keys preserve anonymous purchases.
 
 The warehouse stores money as `numeric`, validates positive purchases and revenue reconciliation, and enforces dimension foreign keys. Do not reuse snapshot line IDs as durable business keys.
+
+## Output files
+
+The pipeline writes these to `data/processed/`, or to the folder given with `--output`. A new run overwrites files in the same folder.
+
+| File | Purpose |
+|---|---|
+| `transactions.csv` | Cleaned positive merchandise sales; dashboard and database input |
+| `quality_report.json` | Input/output row counts, exclusion counts, anonymous rows and revenue |
+| `manifest.json` | Source label, date range, currency, seed and file hashes |
+| `forecast.csv`, `forecast_metrics.json` | Daily revenue forecast, model choice and holdout scores |
+| `sku_demand_forecast.csv` / `.parquet`, `sku_forecast_metrics.json` | Daily unit forecasts for the top 20 products, with p10 to p90 ranges, and their scores |
+| `sku_classification.csv` | Demand class of each product |
+| `suppliers.csv`, `inventory_snapshot.csv` / `.parquet`, `reorder_plan.csv` | Synthetic suppliers and stock, and the reorder plan built from them |
+| `simulation_report.json` | Unvalidated inventory simulation; not evidence of savings |
+
+The same seed and package versions reproduce the same demo files.
 
 ## Audit and provenance
 

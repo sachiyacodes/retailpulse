@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import urllib.request
+import warnings
 import zipfile
 
 import numpy as np
@@ -23,6 +24,10 @@ COLUMNS = ["invoice_no", "stock_code", "description", "quantity", "invoice_date"
            "customer_id", "country"]
 ALIASES = dict(zip(["InvoiceNo", "StockCode", "Description", "Quantity", "InvoiceDate", "UnitPrice",
                    "CustomerID", "Country"], COLUMNS))
+# Online Retail II (UCI id 502) renames three of the original columns.
+UCI2_ALIASES = {"Invoice": "InvoiceNo", "Price": "UnitPrice", "Customer ID": "CustomerID"}
+ID_DTYPES = {c: str for c in ["InvoiceNo", "StockCode", "CustomerID", "Invoice", "Customer ID",
+                              "invoice_no", "stock_code", "customer_id"]}
 
 
 def synthetic(seed=42, days=365):
@@ -46,9 +51,12 @@ def synthetic(seed=42, days=365):
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
-def clean(raw):
-    """Keep positive merchandise sales. Exclusions are sequential and reconcile to input rows."""
-    frame = raw.rename(columns=ALIASES).copy()
+def clean(raw, drop_duplicates=True):
+    """Keep positive merchandise sales. Exclusions are sequential and reconcile to input rows.
+
+    ``drop_duplicates=False`` keeps exact repeated lines; it exists for the duplicate-sensitivity check.
+    """
+    frame = raw.rename(columns=UCI2_ALIASES).rename(columns=ALIASES).copy()
     missing = set(COLUMNS)-set(frame.columns)
     if missing:
         raise ValueError(f"Missing columns: {sorted(missing)}")
@@ -68,7 +76,8 @@ def clean(raw):
         report["excluded"][reason] = int(mask.sum())
         frame = frame.loc[~mask].copy()
 
-    exclude("exact_duplicates", frame.duplicated())
+    if drop_duplicates:
+        exclude("exact_duplicates", frame.duplicated())
     exclude("missing_identifiers_or_date", (frame.invoice_no == "") | (frame.stock_code == "") |
             (frame.country == "") | frame.invoice_date.isna())
     exclude("cancellations", frame.invoice_no.str.upper().str.startswith("C"))
@@ -100,12 +109,51 @@ def clean(raw):
     return frame, report
 
 
+def load_workbook(path):
+    """Read every sales sheet of a UCI workbook and drop rows repeated across sheets.
+
+    Online Retail II has two sheets that both contain early December 2010. Rows of a later sheet that
+    already appeared in an earlier one are removed; repeats inside one sheet are counted but kept
+    (``clean`` removes them). Returns the combined rows and an audit of both counts.
+    """
+    sheets = {name: sheet.rename(columns=UCI2_ALIASES)
+              for name, sheet in pd.read_excel(path, sheet_name=None, dtype=ID_DTYPES).items()}
+    sales = {name: sheet for name, sheet in sheets.items()
+             if set(COLUMNS) <= set(sheet.rename(columns=ALIASES).columns)}
+    if not sales:
+        # Nothing usable: hand back the first sheet so clean() reports which columns are missing.
+        first = next(iter(sheets))
+        sales = {first: sheets[first]}
+    skipped = [name for name in sheets if name not in sales]
+    if skipped:
+        warnings.warn(f"Ignored sheets without the sales columns: {skipped}", stacklevel=2)
+    audit = {"sheet_names": list(sales), "within_sheet_repeated_lines": {}, "cross_sheet_overlap_removed": 0}
+    kept, seen = [], set()
+    for name, sheet in sales.items():
+        cols = [c for c in sheet.columns if ALIASES.get(c, c) in COLUMNS]
+        audit["within_sheet_repeated_lines"][name] = int(sheet.duplicated(subset=cols).sum())
+        if len(sales) > 1:
+            ordered = sorted(cols, key=lambda c: COLUMNS.index(ALIASES.get(c, c)))
+            # A column of whole numbers loads as int, so compare numbers as float in every sheet.
+            numeric = {c: float for c in ordered if pd.api.types.is_numeric_dtype(sheet[c])}
+            keys = sheet[ordered].astype(numeric).astype(str).agg("|".join, axis=1)
+            repeated = keys.isin(seen)
+            seen.update(keys)
+            audit["cross_sheet_overlap_removed"] += int(repeated.sum())
+            sheet = sheet.loc[~repeated]
+        kept.append(sheet.rename(columns=ALIASES))
+    audit["note"] = "pipeline.clean() also deduplicates exact within-sheet lines; both counts are reported."
+    return pd.concat(kept, ignore_index=True), audit
+
+
 def read_input(path):
     if path.suffix.lower() == ".xlsx":
-        return pd.read_excel(path, dtype={"InvoiceNo": str, "StockCode": str, "CustomerID": str})
+        frame, audit = load_workbook(path)
+        if len(audit["sheet_names"]) > 1:
+            frame.attrs["workbook"] = audit
+        return frame
     if path.suffix.lower() == ".csv":
-        return pd.read_csv(path, dtype={c: str for c in ["InvoiceNo", "StockCode", "CustomerID",
-                                                        "invoice_no", "stock_code", "customer_id"]})
+        return pd.read_csv(path, dtype=ID_DTYPES)
     raise ValueError("Input must be .csv or .xlsx")
 
 
@@ -125,6 +173,8 @@ def download_uci(path):
 def run(output, input_path=None, seed=42, horizon=14, top_n_skus=20, sim_paths=200):
     raw = read_input(input_path) if input_path else synthetic(seed)
     frame, report = clean(raw)
+    if "workbook" in raw.attrs:
+        report["workbook"] = raw.attrs["workbook"]
     future, metrics = forecast(frame, horizon)
 
     # v2 SKU demand, multi-model forecasting, synthetic inventory, and policy simulation
@@ -166,7 +216,7 @@ def run(output, input_path=None, seed=42, horizon=14, top_n_skus=20, sim_paths=2
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, help="UCI-format workbook/CSV or canonical CSV")
+    parser.add_argument("--input", type=Path, help="Online Retail or Online Retail II workbook/CSV, or canonical CSV")
     parser.add_argument("--download-uci", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("data/processed"))
     parser.add_argument("--seed", type=int, default=42)

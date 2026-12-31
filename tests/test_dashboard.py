@@ -4,6 +4,8 @@ from pathlib import Path
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
+from retailpulse.pipeline import run
+
 
 APP = Path(__file__).resolve().parents[1] / "src" / "retailpulse" / "dashboard.py"
 
@@ -49,3 +51,16 @@ def test_dashboard_missing_data_explains_next_step(tmp_path, monkeypatch):
     app = AppTest.from_file(str(APP), default_timeout=20).run()
     assert not app.exception
     assert "No processed data yet" in app.info[0].value
+
+
+def test_inventory_simulation_is_labelled_unvalidated(tmp_path, monkeypatch):
+    monkeypatch.setenv("RETAILPULSE_DATA_DIR", str(tmp_path))
+    run(tmp_path, top_n_skus=2, sim_paths=2)
+    app = AppTest.from_file(str(APP), default_timeout=30).run()
+    app.radio[0].set_value("Products").run()
+    assert not any("not calculated" in item.value for item in app.caption)
+    app.radio[0].set_value("Inventory").run()
+    assert not app.exception
+    assert any("Unvalidated simulation" in item.value for item in app.warning)
+    cost = next(item for item in app.metric if "policy cost" in item.label)
+    assert not cost.delta

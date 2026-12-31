@@ -1,6 +1,6 @@
 # RetailPulse — Weekly SKU Forecasting Case Study (UCI Online Retail II)
 
-> **Headline:** *ETS improved on TSB by only 1.05%, so I kept the simpler baseline.*  
+> **Headline:** *ETS improved on TSB by only 1.05%, so I kept the baseline.*  
 > **Status:** Forecasting study complete. **Inventory policy simulation is not yet validated** and is excluded from this report until the simulator passes constant-demand, lead-time + review-period, on-order position, and multi-week safety-stock checks.
 
 ## 1. Question & Target
@@ -26,9 +26,18 @@
 
 - **Pass mark ($\ge 5\%$ lower weighted RMSSE than best primary baseline):** **FAIL.** `ets_nonseasonal` beat `tsb` by **1.05%** (winning 9/13 windows, bias `+2.53%`), short of the 5% threshold.
 - **Decision:** Fall back to **`tsb`** and drop the candidate improvement claim.
-- **Full-cohort 52-week seasonal-naive subset (13 windows):** `ets_nonseasonal` = **`0.5681`**, `tsb` = **`0.5735`**, `seasonal_naive_52w` = **`0.9102`** (both ETS and TSB beat 52-week seasonal naive).
+- **Full-cohort 52-week seasonal-naive subset (13 windows):** `ets_nonseasonal` = **`0.5681`**, `tsb` = **`0.5735`**, `seasonal_naive_52w` = **`0.9102`** (both ETS and TSB beat 52-week seasonal naive). The subset is every SKU first sold at least 52 weeks before each origin.
 - **Pre-origin ABC WAPE (`tsb` vs `ets_nonseasonal`):** A (`0.7706` vs `0.7475`), B (`1.0412` vs `1.0004`), C (`1.1983` vs `1.1524`).
 - **TSB 90th-percentile diagnostics:** `89.78%` coverage, `6.5602` pinball loss, `19.51` mean width above p50.
+
+### Reproduce these numbers
+Download [UCI Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii), save the workbook as `data/raw/online_retail_II.xlsx`, install the project (see the README), then run:
+
+```bash
+python scripts/run_uci2_backtest.py
+```
+
+Add `--checks` to also run the duplicate-sensitivity and 52-week seasonal-naive checks (this takes longer). The full report goes to `data/uci2/backtest_report_v2.json`. The headline values and both checks are saved in [uci2-headline.json](uci2-headline.json).
 
 ## 4. Known Gaps (Not Yet Done)
 - XYZ variability breakdown and separate reporting for newer SKUs ($< 26$ weeks).
