@@ -9,6 +9,9 @@ updates:
       # pandas 3 breaks reading the Online Retail II workbook; move to it by hand
       - dependency-name: pandas
         update-types: ["version-update:semver-major"]
+      # Streamlit does not accept the newest pyarrow yet
+      - dependency-name: pyarrow
+        update-types: ["version-update:semver-major"]
     groups:
       reviewed-updates:
         patterns: ["*"]
