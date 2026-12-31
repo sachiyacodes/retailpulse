@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 1
+    ignore:
+      # pandas 3 breaks reading the Online Retail II workbook; move to it by hand
+      - dependency-name: pandas
+        update-types: ["version-update:semver-major"]
     groups:
       reviewed-updates:
         patterns: ["*"]
@@ -21,6 +25,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 1
+    ignore:
+      # Stay on the Python version the locked packages were tested with
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       reviewed-updates:
         patterns: ["*"]
