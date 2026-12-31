@@ -215,6 +215,45 @@ def run_weekly_backtest(weekly: pd.DataFrame, n_windows: int = 6, horizon: int =
     }
 
 
+def run_seasonal_naive_check(weekly: pd.DataFrame, n_windows: int = 13, horizon: int = 4, season: int = 52) -> dict:
+    """Compare ETS and TSB with a 52-week seasonal naive on SKUs that have a full year of history.
+
+    A SKU enters a window only if it was first sold at least ``season`` weeks before that origin, because
+    the seasonal naive repeats the units sold in the same weeks one year earlier.
+    """
+    weeks = sorted(weekly["week_start"].unique())
+    start_idx = len(weeks) - n_windows * horizon
+    if start_idx < season:
+        raise ValueError(f"Need at least {season + n_windows * horizon} complete weeks, found {len(weeks)}")
+    models = ("ets_nonseasonal", "tsb", "seasonal_naive_52w")
+    scores = {m: [] for m in models}
+    cohort_sizes = []
+    for w in range(n_windows):
+        orig = start_idx + w * horizon
+        tr_df = weekly[weekly["week_start"].isin(weeks[:orig])]
+        te_df = weekly[weekly["week_start"].isin(weeks[orig : orig + horizon])]
+        first_sale = tr_df[tr_df["units"] > 0].groupby("stock_code")["week_start"].min()
+        cohort = first_sale[first_sale <= pd.Timestamp(weeks[orig - season])].index
+        cohort_sizes.append(len(cohort))
+        tr_c = tr_df[tr_df["stock_code"].isin(cohort)].sort_values("week_start")
+        te_c = te_df[te_df["stock_code"].isin(cohort)].sort_values("week_start")
+        train = {s: g["units"].to_numpy() for s, g in tr_c.groupby("stock_code")}
+        actual = {s: g["units"].to_numpy() for s, g in te_c.groupby("stock_code")}
+        weights = tr_c.groupby("stock_code")["revenue"].sum().to_dict()
+        for m in models:
+            if m == "seasonal_naive_52w":
+                preds = {s: y[len(y) - season :][:horizon] for s, y in train.items()}
+            else:
+                preds = {s: _predict_single(y, m, horizon) for s, y in train.items()}
+            scores[m].append(weighted_rmsse(actual, preds, train, weights)["weighted_rmsse"])
+    return {
+        "n_windows": n_windows,
+        "min_history_weeks": season,
+        "skus_per_window": cohort_sizes,
+        "mean_weighted_rmsse": {m: round(float(np.mean(v)), 4) for m, v in scores.items()},
+    }
+
+
 def run_nine_scenario_inventory_test(seed: int = 42) -> dict:
     """9-scenario sensitivity test: lead time {1, 2, 4}w x holding cost {low, med, high}."""
     rng = np.random.default_rng(seed)

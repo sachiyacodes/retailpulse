@@ -1,0 +1,79 @@
+{
+  "dataset": "UCI Online Retail II (id 502, CC BY 4.0)",
+  "source": "https://archive.ics.uci.edu/dataset/502/online+retail+ii",
+  "workbook_sha256": "bcbe73b35f5b7babf197fb0cb983a11f5d9ff929078d4aa53d171b1f2df2e980",
+  "command": "python scripts/run_uci2_backtest.py --checks --summary docs/uci2-headline.json",
+  "metric": "mean revenue-weighted RMSSE over 13 non-overlapping 4-week windows (lower is better)",
+  "cleaned_rows": 1003214,
+  "complete_weeks": 104,
+  "models": {
+    "zero": {
+      "mean_weighted_rmsse": 0.8036,
+      "wape": 1.0,
+      "signed_bias_pct": -100.0
+    },
+    "avg_4w": {
+      "mean_weighted_rmsse": 0.605,
+      "wape": 0.8424,
+      "signed_bias_pct": 1.65
+    },
+    "avg_8w": {
+      "mean_weighted_rmsse": 0.6059,
+      "wape": 0.8474,
+      "signed_bias_pct": 2.77
+    },
+    "tsb": {
+      "mean_weighted_rmsse": 0.599,
+      "wape": 0.8586,
+      "signed_bias_pct": 5.73
+    },
+    "ets_nonseasonal": {
+      "mean_weighted_rmsse": 0.5927,
+      "wape": 0.8302,
+      "signed_bias_pct": 2.53
+    },
+    "hgb_global": {
+      "mean_weighted_rmsse": 0.7982,
+      "wape": 1.126,
+      "signed_bias_pct": 39.52
+    }
+  },
+  "ets_improvement_vs_tsb_pct": 1.05,
+  "ets_window_wins": "9/13",
+  "pass_mark_pct": 5.0,
+  "pass_mark_met": false,
+  "model_kept": "tsb",
+  "checks": {
+    "within_sheet_duplicates_kept": {
+      "cleaned_rows": 1014945,
+      "tsb": 0.599,
+      "ets_nonseasonal": 0.5926,
+      "ets_improvement_vs_tsb_pct": 1.07,
+      "pass_mark_met": false
+    },
+    "seasonal_naive_52w": {
+      "n_windows": 13,
+      "min_history_weeks": 52,
+      "skus_per_window": [
+        2353,
+        2931,
+        3237,
+        3380,
+        3554,
+        3610,
+        3698,
+        3768,
+        3839,
+        3890,
+        3951,
+        4052,
+        4120
+      ],
+      "mean_weighted_rmsse": {
+        "ets_nonseasonal": 0.5681,
+        "tsb": 0.5735,
+        "seasonal_naive_52w": 0.9102
+      }
+    }
+  }
+}

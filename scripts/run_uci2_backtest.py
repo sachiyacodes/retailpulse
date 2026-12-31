@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -16,41 +17,26 @@ from retailpulse.backtest_v2 import (
     PRIMARY_BASELINES,
     _fit_predict_hgb_weekly,
     _predict_single,
+    run_seasonal_naive_check,
     weekly_sku_sales,
     weighted_rmsse,
 )
-from retailpulse.pipeline import clean
+from retailpulse.pipeline import clean, load_workbook
 
 
-UCI2_ALIASES = {"Invoice": "InvoiceNo", "Price": "UnitPrice", "Customer ID": "CustomerID"}
+DEFAULT_WORKBOOK = Path("data/raw/online_retail_II.xlsx")
+UCI2_PAGE = "https://archive.ics.uci.edu/dataset/502/online+retail+ii"
 
 
-def load_uci2_with_dup_audit(path: Path) -> tuple[pd.DataFrame, dict]:
-    """Load both sheets, audit cross-sheet Dec 2010 overlap vs within-sheet repeated lines."""
-    sheets = pd.read_excel(path, sheet_name=None, dtype={"Invoice": str, "StockCode": str, "Customer ID": str})
-    names = list(sheets.keys())
-    s1 = sheets[names[0]].rename(columns=UCI2_ALIASES).copy()
-    s2 = sheets[names[1]].rename(columns=UCI2_ALIASES).copy()
-    s1["_sheet"] = names[0]
-    s2["_sheet"] = names[1]
-
-    cols = ["InvoiceNo", "StockCode", "Description", "Quantity", "InvoiceDate", "UnitPrice", "CustomerID", "Country"]
-    within_s1 = int(s1.duplicated(subset=cols).sum())
-    within_s2 = int(s2.duplicated(subset=cols).sum())
-
-    # Remove only cross-sheet overlap (rows in s2 that already appeared in s1)
-    s1_keys = set(s1[cols].astype(str).agg("|".join, axis=1))
-    s2_keys = s2[cols].astype(str).agg("|".join, axis=1)
-    cross_mask = s2_keys.isin(s1_keys)
-    cross_overlap = int(cross_mask.sum())
-
-    combined = pd.concat([s1.drop(columns="_sheet"), s2.loc[~cross_mask].drop(columns="_sheet")], ignore_index=True)
-    return combined, {
-        "sheet_names": names,
-        "within_sheet_repeated_lines": {names[0]: within_s1, names[1]: within_s2},
-        "cross_sheet_overlap_removed": cross_overlap,
-        "note": "pipeline.clean() also deduplicates exact within-sheet lines; both counts are reported.",
-    }
+def missing_workbook_message(path: Path) -> str:
+    return (
+        f"Workbook not found: {path}\n"
+        "This backtest needs the UCI Online Retail II dataset (id 502), which is not stored in this repository.\n"
+        f"1. Download it from {UCI2_PAGE}\n"
+        f"2. Unzip it and save online_retail_II.xlsx as {DEFAULT_WORKBOOK.as_posix()} in the repository folder\n"
+        "3. Run: python scripts/run_uci2_backtest.py\n"
+        "If the file is somewhere else, add: --input path/to/online_retail_II.xlsx"
+    )
 
 
 def pinball_loss(actual: np.ndarray, q_pred: np.ndarray, q: float = 0.90) -> float:
@@ -211,14 +197,58 @@ def run_full_cohort_backtest(weekly: pd.DataFrame, n_windows: int = 13, horizon:
     }
 
 
-def main() -> None:
-    raw_path = Path("data/raw/online_retail_II.xlsx")
-    out_dir = Path("data/uci2")
+def duplicate_sensitivity(raw: pd.DataFrame) -> dict:
+    """Rerun the backtest with exact within-sheet repeated lines kept instead of removed."""
+    kept, quality = clean(raw, drop_duplicates=False)
+    bt = run_full_cohort_backtest(weekly_sku_sales(kept), n_windows=13, horizon=4, seed=42)
+    return {
+        "cleaned_rows": quality["output_rows"],
+        "tsb": bt["models"]["tsb"]["mean_weighted_rmsse"],
+        "ets_nonseasonal": bt["models"]["ets_nonseasonal"]["mean_weighted_rmsse"],
+        "ets_improvement_vs_tsb_pct": bt["improvement_vs_best_baseline_pct"],
+        "pass_mark_met": bt["pass_mark_met"],
+    }
+
+
+def headline(report: dict) -> dict:
+    """The few numbers quoted in the README and case study, small enough to commit."""
+    bt = report["backtest"]
+    out = {
+        "dataset": report["dataset"],
+        "source": UCI2_PAGE,
+        "workbook_sha256": report["raw_sha256"],
+        "command": "python scripts/run_uci2_backtest.py --checks --summary docs/uci2-headline.json",
+        "metric": "mean revenue-weighted RMSSE over 13 non-overlapping 4-week windows (lower is better)",
+        "cleaned_rows": report["cleaning_report"]["output_rows"],
+        "complete_weeks": report["complete_weeks"],
+        "models": bt["models"],
+        "ets_improvement_vs_tsb_pct": bt["improvement_vs_best_baseline_pct"],
+        "ets_window_wins": bt["candidate_window_wins"],
+        "pass_mark_pct": 5.0,
+        "pass_mark_met": bt["pass_mark_met"],
+        "model_kept": bt["selected_for_inventory"],
+    }
+    if "checks" in report:
+        out["checks"] = report["checks"]
+    return out
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, default=DEFAULT_WORKBOOK, help="Online Retail II workbook")
+    parser.add_argument("--output", type=Path, default=Path("data/uci2"), help="folder for the full JSON report")
+    parser.add_argument("--checks", action="store_true",
+                        help="also run the duplicates-kept and 52-week seasonal naive checks")
+    parser.add_argument("--summary", type=Path, help="also write the headline numbers to this JSON file")
+    args = parser.parse_args(argv)
+    raw_path, out_dir = args.input, args.output
+    if not raw_path.is_file():
+        raise SystemExit(missing_workbook_message(raw_path))
     out_dir.mkdir(parents=True, exist_ok=True)
 
     sha = hashlib.sha256(raw_path.read_bytes()).hexdigest()
     git_dirty = bool(subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip())
-    raw, dup_audit = load_uci2_with_dup_audit(raw_path)
+    raw, dup_audit = load_workbook(raw_path)
     cleaned, quality = clean(raw)
     wk = weekly_sku_sales(cleaned)
     bt = run_full_cohort_backtest(wk, n_windows=13, horizon=4, seed=42)
@@ -235,6 +265,13 @@ def main() -> None:
         "sku_scope": "ALL SKUs first sold >= 26 weeks before each origin (no full-period top-N filter)",
         "backtest": bt,
     }
+    if args.checks:
+        report["checks"] = {
+            "within_sheet_duplicates_kept": duplicate_sensitivity(raw),
+            "seasonal_naive_52w": run_seasonal_naive_check(wk),
+        }
+    if args.summary:
+        args.summary.write_text(json.dumps(headline(report), indent=2) + "\n", encoding="utf-8")
     (out_dir / "backtest_report_v2.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
 
