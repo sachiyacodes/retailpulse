@@ -1,6 +1,8 @@
 # Forecasting methodology
 
-RetailPulse forecasts **daily aggregate positive merchandise purchase revenue in GBP**. It does not forecast SKU inventory demand, profit, returns, or guaranteed future cash receipts.
+RetailPulse forecasts **daily aggregate positive merchandise purchase revenue in GBP**. It does not forecast profit, returns, or guaranteed future cash receipts.
+
+This page covers the daily revenue forecast only. The weekly forecast per product is a separate study: see [case-study-forecasting.md](case-study-forecasting.md).
 
 ## Daily series
 

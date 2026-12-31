@@ -82,6 +82,6 @@ Wait for `healthy`, inspect logs if it fails, then remove only that test contain
 
 ## CI and public hosting status
 
-The GitHub Actions workflow runs Python checks, live PostgreSQL integration, a Docker image build and a local HTTP smoke check. `workflow_dispatch` allows a manual run after the workflow exists in a GitHub repository. No workflow has been uploaded or triggered here, and no push is required for local validation. A local workflow linter cannot prove GitHub-hosted execution.
+The GitHub Actions workflow runs Python checks, live PostgreSQL integration, a Docker image build and a local HTTP smoke check. It runs on every push and pull request, and can also be started by hand from the repository's Actions tab. You do not need it for local use.
 
 Public hosting is separate from local deployment. It requires a chosen provider, account access, and any applicable cost or data-sharing decisions. The supplied image is a deployable source artifact, not a claim of an online endpoint. Do not expose the PostgreSQL port or development password publicly. Keep public demos synthetic unless the source data is approved for sharing.
